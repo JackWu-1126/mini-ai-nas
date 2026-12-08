@@ -2,20 +2,32 @@ import os
 import subprocess
 import sys
 import unittest
-from types import SimpleNamespace
+from types import ModuleType
 from unittest import mock
 
 from nas.tools import fetch_model
 
 
 def _fake_hub(calls, hf_home_seen=None):
+    """Fake huggingface_hub. HF_HOME is recorded at import time
+    (`from huggingface_hub import snapshot_download`), because the real
+    package reads HF_HOME into constants when it is imported."""
+
     def snapshot_download(**kwargs):
         calls.append(kwargs)
-        if hf_home_seen is not None:
-            hf_home_seen.append(os.environ.get("HF_HOME"))
         return kwargs["local_dir"]
 
-    return SimpleNamespace(snapshot_download=snapshot_download)
+    mod = ModuleType("huggingface_hub")
+
+    def __getattr__(name):
+        if name == "snapshot_download":
+            if hf_home_seen is not None:
+                hf_home_seen.append(os.environ.get("HF_HOME"))
+            return snapshot_download
+        raise AttributeError(name)
+
+    mod.__getattr__ = __getattr__
+    return mod
 
 
 class FetchModelTest(unittest.TestCase):
