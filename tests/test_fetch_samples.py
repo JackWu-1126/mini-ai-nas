@@ -1,11 +1,15 @@
 """範例圖庫腳本測試：假 CSV、假下載器，完全不連網。"""
+import contextlib
 import csv
 import hashlib
 import importlib.util
+import io
 import os
+import re
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "tests", "fixtures", "openimages")
@@ -278,6 +282,162 @@ class DownloadTest(Base):
         self.assertEqual(len({r["sha256"] for r in rows}), len(rows))
         self.assertIn(cands[0], {r["image_id"] for r in rows})
         self.assertNotIn(cands[1], {r["image_id"] for r in rows})
+
+
+class ShortfallAndLeftoverTest(Base):
+    def drop_cats(self, keep):
+        """貓只留 keep 張（其餘標籤列移除）。"""
+        self.prefill_meta()
+        p = os.path.join(self.meta, "oidv7-val-annotations-human-imagelabels.csv")
+        with open(p, encoding="utf-8") as f:
+            lines = f.readlines()
+
+        def drop(line):
+            iid = line.split(",")[0]
+            if iid.startswith("cat") and iid[3:].isdigit():
+                return int(iid[3:]) >= keep
+            return iid in ("rot0_cat", "catdog", "noimg_row")
+        with open(p, "w", encoding="utf-8") as f:
+            f.writelines(l for l in lines if not drop(l))
+
+    def test_shortfall_after_download_exits_nonzero(self):
+        self.drop_cats(12)  # 貓剛好 12 張，其中一張下載失敗
+        dl = FakeDownloader(fail={"cat03": None})
+        self.assertNotEqual(self.run_main("--yes", dl), 0)
+        text = "\n".join(self.out)
+        self.assertIn("沒有湊滿", text)
+        self.assertIn("cat：示範 2/2，主圖庫 9/10", text)
+        self.assertNotIn("完成", text)
+
+    def test_no_shortfall_exits_zero(self):
+        self.assertEqual(self.run_main("--yes", FakeDownloader()), 0)
+        self.assertIn("完成", "\n".join(self.out))
+
+    def test_leftover_files_listed_not_deleted_and_nonzero(self):
+        os.makedirs(self.photo)
+        os.makedirs(self.demo)
+        mine = os.path.join(self.photo, "my-own.jpg")
+        old = os.path.join(self.demo, "oldid.jpg")
+        for path in (mine, old):
+            with open(path, "wb") as f:
+                f.write(b"x")
+        self.assertNotEqual(self.run_main("--yes", FakeDownloader()), 0)
+        self.assertTrue(os.path.exists(mine))
+        self.assertTrue(os.path.exists(old))
+        text = "\n".join(self.out)
+        self.assertIn("my-own.jpg", text)
+        self.assertIn("oldid.jpg", text)
+        self.assertEqual(len(self.read_credits()), 320)
+
+    def test_rerun_same_state_is_clean(self):
+        self.assertEqual(self.run_main("--yes", FakeDownloader()), 0)
+        self.assertEqual(self.run_main("--yes", FakeDownloader()), 0)
+
+    def test_credits_written_incrementally_survives_interrupt(self):
+        class Boom(FakeDownloader):
+            def __call__(self, url):
+                if url not in META_FILES and len(self.photo_calls()) >= 5:
+                    raise KeyboardInterrupt
+                return super().__call__(url)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_main("--yes", Boom())
+        rows = self.read_credits()
+        self.assertEqual(len(rows), 5)
+        for r in rows:
+            folder = self.photo if r["set"] == "main" else self.demo
+            self.assertTrue(os.path.exists(os.path.join(folder, r["filename"])))
+        self.assertFalse(os.path.exists(self.credits + ".part"))
+
+
+class BomAndWarnTest(Base):
+    def test_csv_with_utf8_bom_is_read(self):
+        self.prefill_meta()
+        for name in META_FILES.values():
+            p = os.path.join(self.meta, name)
+            with open(p, "rb") as f:
+                data = f.read()
+            with open(p, "wb") as f:
+                f.write(b"\xef\xbb\xbf" + data)
+        self.assertEqual(self.run_main("--plan", FakeDownloader()), 0)
+        self.assertIn("預計下載 320 張", "\n".join(self.out))
+
+    def test_missing_display_name_warns_on_stderr(self):
+        self.prefill_meta()
+        p = os.path.join(self.meta, "oidv7-class-descriptions.csv")
+        with open(p, encoding="utf-8") as f:
+            lines = [l for l in f if not l.rstrip().endswith(",Skyline")]
+        with open(p, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.run_main("--plan", FakeDownloader())
+        self.assertIn("Skyline", err.getvalue())
+        self.assertIn("警告", err.getvalue())
+
+    def test_no_warning_when_all_names_present(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.run_main("--plan", FakeDownloader())
+        self.assertEqual(err.getvalue(), "")
+
+
+class MiscTest(Base):
+    def test_quota_remainder_goes_to_earlier_categories(self):
+        cands = {k: [{}] * 100 for k, *_ in fsp.CATEGORIES}
+        cands["cat"] = [{}] * 16  # 貓主圖庫 14 張，核心共 94，剩 206 = 5*41+1
+        q = fsp.quotas(cands)
+        self.assertEqual(q["cat"], (2, 14))
+        self.assertEqual([q[k][1] for k in ("dog", "flower", "car", "food", "building")],
+                         [42, 41, 41, 41, 41])
+        self.assertEqual(sum(m for _d, m in q.values()), 300)
+
+    def test_inside_uses_realpath(self):
+        photo = os.path.join(self.tmp, "photos")
+        os.makedirs(os.path.join(photo, "sub"))
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        self.assertTrue(fsp.inside(photo, photo))
+        self.assertTrue(fsp.inside(os.path.join(photo, "sub"), photo))
+        self.assertTrue(fsp.inside(os.path.join(photo, "sub", "..", "sub"), photo))
+        self.assertFalse(fsp.inside(os.path.join(photo, "..", "other"), photo))
+        self.assertFalse(fsp.inside(photo + "-demo", photo))
+        link = os.path.join(self.tmp, "link")
+        try:
+            os.symlink(photo, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("無法建立符號連結")
+        self.assertTrue(fsp.inside(link, photo))
+        self.assertTrue(fsp.inside(os.path.join(link, "sub"), photo))
+        sneaky = os.path.join(photo, "sneak")
+        os.symlink(other, sneaky)
+        self.assertFalse(fsp.inside(sneaky, photo))
+        self.assertTrue(fsp.inside(photo, link))
+
+    def test_estimated_size_is_reasonable(self):
+        self.run_main("--plan", FakeDownloader())
+        m = re.search(r"預計下載 (\d+) 張，約 (\d+) MB", "\n".join(self.out))
+        self.assertEqual(int(m.group(1)), 320)
+        self.assertTrue(30 <= int(m.group(2)) <= 100, m.group(2))
+
+    def test_urlopen_called_with_30_second_timeout(self):
+        calls = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"data"
+
+        def fake_urlopen(url, timeout=None):
+            calls.append((url, timeout))
+            return Resp()
+        with mock.patch.object(fsp.urllib.request, "urlopen", fake_urlopen):
+            self.assertEqual(fsp.http_get("https://example.invalid/x"), b"data")
+        self.assertEqual(calls, [("https://example.invalid/x", 30)])
 
 
 if __name__ == "__main__":

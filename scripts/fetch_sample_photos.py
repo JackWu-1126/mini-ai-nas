@@ -95,23 +95,29 @@ def load_meta(meta_dir, downloader, log=print):
     return paths
 
 
-def find_candidates(labels_path, classes_path, images_path, seed=DEFAULT_SEED):
+def find_candidates(labels_path, classes_path, images_path, seed=DEFAULT_SEED, warn=None):
     """回傳 {key: [image_row, ...]}：每類依 sha1(seed+ImageID) 排序，一張照片只出現在一類。"""
-    with open(classes_path, encoding="utf-8", newline="") as f:
+    with open(classes_path, encoding="utf-8-sig", newline="") as f:
         mid_name = {}
         for row in csv.reader(f):
             if len(row) >= 2 and row[0] != "LabelName":
                 mid_name[row[0]] = row[1]
     wanted = {mid for mid, n in mid_name.items() if n in NEEDED_NAMES}
+    for name in sorted(NEEDED_NAMES - set(mid_name.values())):
+        msg = f"警告：class-descriptions 找不到類別名稱 {name!r}，用到它的分類會缺少候選"
+        if warn:
+            warn(msg)
+        else:
+            print(msg, file=sys.stderr)
 
-    with open(images_path, encoding="utf-8", newline="") as f:
+    with open(images_path, encoding="utf-8-sig", newline="") as f:
         images = {}
         for row in csv.DictReader(f):
             if row.get("License") == LICENSE_URL and _rotation_ok(row.get("Rotation")):
                 images[row["ImageID"]] = row
 
     image_labels = {}
-    with open(labels_path, encoding="utf-8", newline="") as f:
+    with open(labels_path, encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
             try:
                 if float(row["Confidence"]) != 1:
@@ -192,11 +198,12 @@ def fetch_photo(image_id, downloader, sleep, log):
     return None
 
 
-def download_all(candidates, q, photo_dir, demo_dir, downloader, sleep, log):
+def download_all(candidates, q, photo_dir, demo_dir, credits_path, downloader, sleep, log):
     os.makedirs(photo_dir, exist_ok=True)
     os.makedirs(demo_dir, exist_ok=True)
     rows = []
     seen_hash = set()
+    shortfalls = []
     for key, _d, _c, _p in CATEGORIES:
         want_demo, want_main = q[key]
         got = {"demo": 0, "main": 0}
@@ -224,8 +231,22 @@ def download_all(candidates, q, photo_dir, demo_dir, downloader, sleep, log):
                 "license": LICENSE_NAME, "license_url": LICENSE_URL,
                 "source_url": row.get("OriginalLandingURL", ""),
             })
+            write_credits(credits_path, rows)  # 每張寫一次，中斷後已下載的仍在清單上
         log(f"{key}：示範 {got['demo']}/{want_demo}，主圖庫 {got['main']}/{want_main}")
-    return rows
+        if got["demo"] < want_demo or got["main"] < want_main:
+            shortfalls.append((key, got["demo"], want_demo, got["main"], want_main))
+    return rows, shortfalls
+
+
+def unlisted_files(rows, photo_dir, demo_dir):
+    """兩個資料夾裡不在出處清單上的檔案（可能是舊檔或使用者自己放的，只列出不刪）。"""
+    listed = {(r["set"], r["filename"]) for r in rows}
+    extra = []
+    for name, folder in (("main", photo_dir), ("demo", demo_dir)):
+        for fn in sorted(os.listdir(folder)):
+            if os.path.isfile(os.path.join(folder, fn)) and (name, fn) not in listed:
+                extra.append(os.path.join(folder, fn))
+    return extra
 
 
 def write_credits(path, rows):
@@ -272,10 +293,24 @@ def main(argv=None, downloader=None, sleep=time.sleep, out=print):
     if args.plan:
         return 0
 
-    rows = download_all(candidates, q, args.photo_dir, args.demo_dir, downloader, sleep, out)
+    rows, shortfalls = download_all(candidates, q, args.photo_dir, args.demo_dir,
+                                    args.credits, downloader, sleep, out)
     write_credits(args.credits, rows)
-    out(f"完成：{len(rows)} 張，出處清單 {args.credits}")
-    return 0
+    code = 0
+    if shortfalls:
+        out("錯誤：下列類別沒有湊滿目標張數：")
+        for key, d, wd, m, wm in shortfalls:
+            out(f"  {key}：示範 {d}/{wd}，主圖庫 {m}/{wm}")
+        code = 1
+    extra = unlisted_files(rows, args.photo_dir, args.demo_dir)
+    if extra:
+        out("錯誤：以下檔案不在出處清單上（舊檔或自己放的？腳本不會刪除，請自行處理）：")
+        for path in extra:
+            out(f"  {path}")
+        code = 1
+    if code == 0:
+        out(f"完成：{len(rows)} 張，出處清單 {args.credits}")
+    return code
 
 
 if __name__ == "__main__":
