@@ -28,7 +28,8 @@ FAKES = {
            'if [ "$1" = run ] && [ -z "${FAKE_NO_DIST:-}" ]; then\n'
            '  mkdir -p dist/assets; echo \'<div id="root"></div>\' > dist/index.html\n'
            '  echo "x" > dist/assets/app.js\n'
-           '  if [ -n "${FAKE_NO_INDEX:-}" ]; then rm dist/index.html; fi\nfi\nexit 0\n',
+           '  if [ -n "${FAKE_NO_INDEX:-}" ]; then rm dist/index.html; fi\n'
+           '  if [ -n "${FAKE_NO_JS:-}" ]; then rm dist/assets/app.js; fi\nfi\nexit 0\n',
     "id": FAKE_BASH + 'if [ "$1" = -u ] && [ -n "${FAKE_ROOT:-}" ]; then echo 0; exit 0; fi\n'
           'exec /usr/bin/id "$@"\n',
 }
@@ -107,6 +108,15 @@ class InstallTest(DeployHarness):
         self.mark_old_app(root)
         r = self.run_script("install.sh", ["--deploy-only"], "y\n",
                             NAS_APP_ROOT=str(root), FAKE_NO_INDEX="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue((root / "app" / "marker").is_file())
+        self.assertFalse((root / "app.new").exists())
+
+    def test_missing_js_assets_fails(self):
+        root = self.tmp / "custom"
+        self.mark_old_app(root)
+        r = self.run_script("install.sh", ["--deploy-only"], "y\n",
+                            NAS_APP_ROOT=str(root), FAKE_NO_JS="1")
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue((root / "app" / "marker").is_file())
         self.assertFalse((root / "app.new").exists())
