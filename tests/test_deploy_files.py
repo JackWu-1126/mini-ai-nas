@@ -18,7 +18,6 @@ FAKES = {
     "sudo": FAKE_BASH + 'echo "sudo $*" >> "$FAKE_LOG"\n'
             'case "$1" in rm|install) exec "$@";; esac\nexit 0\n',
     "systemctl": FAKE_BASH + 'echo "systemctl $*" >> "$FAKE_LOG"\nexit 0\n',
-    "uv": FAKE_BASH + 'echo "uv $*" >> "$FAKE_LOG"\nexit 0\n',
     "node": FAKE_BASH + "exit 0\n",
     "git": FAKE_BASH + 'echo "git $*" >> "$FAKE_LOG"\n'
            'case "$*" in *archive*) tar -c -C "$FAKE_ARCHIVE_SRC" . ;; esac\nexit 0\n',
@@ -33,6 +32,26 @@ FAKES = {
     "id": FAKE_BASH + 'if [ "$1" = -u ] && [ -n "${FAKE_ROOT:-}" ]; then echo 0; exit 0; fi\n'
           'exec /usr/bin/id "$@"\n',
 }
+
+# uv venv <dir> 會建立假的 <dir>/bin/python，它記錄參數和 fetch_model 會讀的環境變數。
+FAKES["uv"] = FAKE_BASH + r"""echo "uv $*" >> "$FAKE_LOG"
+if [ "$1" = venv ]; then
+  mkdir -p "$2/bin"
+  cat > "$2/bin/python" <<'PY'
+#!/bin/bash
+echo "python $*" >> "$FAKE_LOG"
+echo "env NAS_DATA_DIR=${NAS_DATA_DIR-unset} NAS_MODEL_DIR=${NAS_MODEL_DIR-unset}" >> "$FAKE_LOG"
+exit 0
+PY
+  chmod +x "$2/bin/python"
+fi
+exit 0
+"""
+FAKES["id"] = FAKE_BASH + r"""if [ "$1" = -u ] && [ -n "${FAKE_ROOT:-}" ]; then echo 0; exit 0; fi
+if [ "$1" = -un ] && [ -n "${FAKE_USER:-}" ]; then echo "$FAKE_USER"; exit 0; fi
+if [ "$1" = -gn ] && [ -n "${FAKE_USER:-}" ]; then echo "${FAKE_USER}grp"; exit 0; fi
+exec /usr/bin/id "$@"
+"""
 
 
 class DeployHarness(unittest.TestCase):
@@ -128,6 +147,91 @@ class InstallTest(DeployHarness):
         self.assertTrue((root / "app" / "web" / "dist" / "index.html").is_file(), r.stdout + r.stderr)
         self.assertFalse(any(c.startswith(("sudo", "systemctl", "uv")) for c in self.calls()))
         self.assertFalse((self.home / ".config" / "mini-ai-nas" / "config.env").exists())
+
+    def full_run(self, stdin, **env):
+        env.setdefault("FAKE_USER", "tester")
+        return self.run_script("install.sh", [], stdin, **env)
+
+    def test_full_install_all_yes(self):
+        r = self.full_run("y\n" * 12)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.calls()
+        joined = "\n".join(calls)
+        data = self.home / ".local" / "share" / "mini-ai-nas"
+        model = data / "models" / "chinese-clip-vit-base-patch16"
+        # 單元檔：User= 是目前使用者，不是 root
+        unit = self.unit.read_text()
+        self.assertIn("\nUser=tester\n", unit)
+        self.assertNotIn("User=root", unit)
+        self.assertIn("\nGroup=testergrp\n", unit)
+        self.assertNotIn("@", unit)
+        self.assertIn(f"ExecStart={self.default_root}/venv/bin/python -m nas", unit)
+        self.assertIn(f"WorkingDirectory={self.default_root}/app", unit)
+        # 範例圖庫：先 --plan 再 --yes，旗標名稱正確
+        sample = [c for c in calls if c.startswith("python scripts/fetch_sample_photos.py")]
+        meta = data / "openimages-meta"
+        flags = (f"--photo-dir {self.home}/nas/photos --demo-dir {self.home}/nas/demo-photos "
+                 f"--credits {self.home}/nas/credits.csv --meta-dir {meta}")
+        self.assertEqual(sample, [
+            f"python scripts/fetch_sample_photos.py --plan {flags}",
+            f"python scripts/fetch_sample_photos.py --yes {flags}",
+        ])
+        # fetch_model：沒有參數，環境變數正確
+        idx = calls.index("python -m nas.tools.fetch_model")
+        self.assertEqual(calls[idx + 1], f"env NAS_DATA_DIR={data} NAS_MODEL_DIR={model}")
+        self.assertEqual(sum(c.startswith("python -m nas.tools.fetch_model") for c in calls), 1)
+        # 順序：模型在圖庫之前，圖庫在服務之前
+        self.assertLess(idx, calls.index(sample[0]))
+        # config.env 內容
+        cfg = (self.home / ".config" / "mini-ai-nas" / "config.env").read_text().splitlines()
+        self.assertEqual(sorted(cfg), sorted([
+            f"NAS_PHOTO_DIR={self.home}/nas/photos",
+            f"NAS_DATA_DIR={data}",
+            f"NAS_CREDITS_FILE={self.home}/nas/credits.csv",
+            f"NAS_MODEL_DIR={model}",
+            "NAS_PORT=18650",
+            "NAS_DEVICE=auto",
+        ]))
+        # systemd
+        self.assertIn("sudo systemctl daemon-reload", joined)
+        self.assertIn("sudo systemctl enable --now mini-ai-nas", joined)
+        self.assertLess(calls.index("sudo systemctl daemon-reload"),
+                        calls.index("sudo systemctl enable --now mini-ai-nas"))
+        # 部署
+        self.assertTrue((self.default_root / "app" / "web" / "dist" / "index.html").is_file())
+
+    def test_full_install_service_step_declined_never_calls_sudo(self):
+        # venv、套件、模型、圖庫計畫、圖庫下載、部署、config 都 y，服務 n
+        r = self.full_run("y\n" * 7 + "n\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(any(c.startswith(("sudo", "systemctl")) for c in self.calls()))
+        self.assertFalse(self.unit.exists())
+        self.assertTrue((self.home / ".config" / "mini-ai-nas" / "config.env").is_file())
+        self.assertTrue((self.default_root / "app" / "web" / "dist" / "index.html").is_file())
+
+    def test_existing_config_env_not_overwritten(self):
+        cfgdir = self.home / ".config" / "mini-ai-nas"
+        cfgdir.mkdir(parents=True)
+        (cfgdir / "config.env").write_text("NAS_PORT=9999\n")
+        r = self.full_run("y\n" * 12)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((cfgdir / "config.env").read_text(), "NAS_PORT=9999\n")
+
+    def test_trailing_slash_default_root_is_still_default(self):
+        self.unit.write_text("x")
+        r = self.run_script("install.sh", ["--deploy-only"], "y\ny\n",
+                            NAS_APP_ROOT=str(self.default_root) + "/")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("systemctl restart mini-ai-nas", " ".join(self.calls()))
+
+    def test_trailing_slash_custom_root_still_custom(self):
+        self.unit.write_text("x")
+        root = self.tmp / "custom"
+        r = self.run_script("install.sh", ["--deploy-only"], "y\ny\n",
+                            NAS_APP_ROOT=str(root) + "/")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((root / "app" / "web" / "dist" / "index.html").is_file())
+        self.assertFalse(any(c.startswith(("sudo", "systemctl")) for c in self.calls()))
 
     def test_npm_ci_failure_fails_and_keeps_old_app(self):
         root = self.tmp / "custom"
