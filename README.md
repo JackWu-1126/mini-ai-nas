@@ -66,7 +66,7 @@ T6 實測後填入：
 
 ## 授權與出處
 
-- **模型**：`OFA-Sys/chinese-clip-vit-base-patch16`。HF 模型卡未標授權，依官方 GitHub repo（OFA-Sys/Chinese-CLIP）推定為 MIT。這是推定，不是模型卡明文。
+- **模型**：`OFA-Sys/chinese-clip-vit-base-patch16`。HF 模型卡未標授權，依官方 GitHub repo 推定為 MIT（OFA-Sys/Chinese-CLIP）。這是推定，不是模型卡明文。
 - **範例照片**：來自 Open Images（validation 分割），僅使用授權為 CC BY 2.0 的照片。每張照片的作者與來源列在 `~/nas/credits.csv`，網頁搜尋結果會顯示作者；散布或展示時請保留 CC BY 2.0 標示（https://creativecommons.org/licenses/by/2.0/）。
 
 ## 開發
