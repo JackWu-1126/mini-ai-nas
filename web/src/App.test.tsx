@@ -231,3 +231,41 @@ describe('AC-14 狀態輪詢', () => {
     expect(statusCalls()).toHaveLength(3)
   })
 })
+
+describe('補充規則', () => {
+  it('字數以 Unicode 字元計：200 個 emoji 可送出，201 個不行', async () => {
+    render(<App />)
+    await doSearch('😀'.repeat(201))
+    expect(await screen.findByText('搜尋文字不可超過 200 字')).toBeTruthy()
+    expect(searchCalls()).toHaveLength(0)
+    await doSearch('😀'.repeat(200))
+    await waitFor(() => expect(searchCalls()).toHaveLength(1))
+  })
+
+  it('大圖網址用詳情 API 回傳的最新 sha256', async () => {
+    handlers['/api/search'] = () =>
+      jsonResponse({ state: 'ok', results: mkResults(1), low_match: false, threshold: 0.2 })
+    handlers['/api/photos/1'] = () =>
+      jsonResponse({
+        id: 1, path: 'a.jpg', sha256: 'newsha', width: 1, height: 1, author: null,
+        author_profile_url: null, license: null, license_url: null, source_url: null, title: null,
+      })
+    render(<App />)
+    await doSearch('貓')
+    const user = userEvent.setup()
+    await user.click((await screen.findAllByRole('img'))[0])
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(within(dialog).getByRole('img').getAttribute('src')).toBe('/api/photos/1/full?v=newsha'),
+    )
+  })
+
+  it('連不到伺服器（fetch reject）時顯示「無法連到伺服器」', async () => {
+    handlers['/api/search'] = () => {
+      throw new TypeError('Failed to fetch')
+    }
+    render(<App />)
+    await doSearch('貓')
+    expect(await screen.findByText('無法連到伺服器')).toBeTruthy()
+  })
+})
