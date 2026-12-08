@@ -3,5 +3,24 @@
 # 例如：off by one|src/math.py|s/a + b/a + b + 1/
 # ---- backend (T1a, T1b) ----
 version not semver|nas/__init__.py|s/"0.0.1"/"dev"/
+rename always recomputes vector|nas/indexer.py|s/if self.store.has_blob(cand.sha):/if False:/
+model change keeps paths|nas/store.py|s/conn.execute("DELETE FROM paths")/pass/
+model change check removed|nas/store.py|s/if old != model_id:/if False:/
+blob insert not idempotent|nas/store.py|s/INSERT OR IGNORE INTO blobs/INSERT INTO blobs/
+content change keeps old blob unmarked|nas/store.py|s/if old_sha is not None and old_sha != sha256:/if False:/
+index rebuilt only after queue empties|nas/indexer.py|s/if wrote or first:/if (wrote and not self._cand) or first:/
+symlinks not skipped|nas/indexer.py|s/if entry.is_symlink():/if False:/
+hidden files not skipped|nas/indexer.py|s/if is_hidden(name):/if False:/
+no stability wait|nas/indexer.py|s/STABLE_SECONDS = 1.0/STABLE_SECONDS = 0.0/
+no orphan grace period|nas/store.py|s/ORPHAN_GRACE_SECONDS = 120/ORPHAN_GRACE_SECONDS = 0/
+file size limit ignored|nas/indexer.py|s/if key\[0\] > self.settings.max_file_bytes:/if False:/
+pixel limit ignored|nas/imaging.py|s/if width \* height > max_pixels:/if False:/
+run_forever always sleeps|nas/indexer.py|s/stop_event.wait(0 if self._backlog else self.settings.poll_seconds)/stop_event.wait(self.settings.poll_seconds)/
+foreign keys off|nas/store.py|s/PRAGMA foreign_keys = ON/PRAGMA foreign_keys = OFF/
+corrupt db wal and shm left behind|nas/store.py|s/^    for ext in ("", "-wal", "-shm"):/    for ext in ("",):/
+photo folder not created|nas/indexer.py|s/root.mkdir(parents=True, exist_ok=True)/pass/
+pooler_output ignored|nas/embedder.py|s/getattr(out, "pooler_output", out)/out/
+auto device ignores cuda check|nas/embedder.py|s/return "cuda" if cuda_available else "cpu"/return "cuda"/
+model lock removed|nas/embedder.py|s/with self._lock:/if True:/
 #
 # ---- frontend (T2) ----
