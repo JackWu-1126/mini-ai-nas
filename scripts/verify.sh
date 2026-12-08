@@ -5,6 +5,9 @@
 # 一律在 WSL（Linux）裡跑：從 Windows 的 Git Bash 執行時，會自動轉到 WSL 跑同一支腳本。
 # check-verify.sh 要直接在 WSL 裡跑，暫存副本才會落在 Linux 的 /tmp（從 Git Bash 執行）：
 #   MSYS_NO_PATHCONV=1 wsl.exe --cd "$(cygpath -w "$PWD")" -e bash -c 'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"; bash scripts/check-verify.sh'
+# Windows 建的 git worktree，WSL 的 git 讀不懂它的 .git 檔（裡面是 Windows 路徑），check-verify.sh 會印
+# "not a git repository"。驗分支時改在 WSL 裡 clone 再跑：
+#   git clone -b <branch> "/mnt/c/Users/owner/Desktop/Jack研究室/mini-ai-nas" "$(mktemp -d)" 後在該目錄跑 check-verify.sh
 set -u
 cd "$(dirname "$0")/.."
 
