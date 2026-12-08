@@ -5,3 +5,11 @@
 version not semver|nas/__init__.py|s/"0.0.1"/"dev"/
 #
 # ---- frontend (T2) ----
+bar width not divided by max|web/src/App.tsx|s|(score / max) \* 100|score * 100|
+poll interval 30s|web/src/StatusBar.tsx|s/POLL_INTERVAL_MS = 3000/POLL_INTERVAL_MS = 30000/
+credits missing not shown as 未提供|web/src/PhotoDialog.tsx|s/const NOT_PROVIDED = '未提供'/const NOT_PROVIDED = ''/
+thumb url without v|web/src/api.ts|s|/thumb?v=${encodeURIComponent(sha256)}|/thumb|
+full url without v|web/src/api.ts|s|/full?v=${encodeURIComponent(sha256)}|/full|
+query limit 201|web/src/App.tsx|s/MAX_QUERY_LENGTH = 200/MAX_QUERY_LENGTH = 201/
+low match hint removed|web/src/App.tsx|s/{view.lowMatch \&\& /{false \&\& /
+empty query still sent|web/src/App.tsx|s/if (q === '')/if (false)/
