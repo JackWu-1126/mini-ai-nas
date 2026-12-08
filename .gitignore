@@ -1,3 +1,5 @@
 .claude/worktrees/
 .claude/progress.md
 .claude/reports/
+__pycache__/
+*.pyc
