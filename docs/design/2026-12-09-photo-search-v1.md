@@ -24,6 +24,14 @@
 | GPU | RTX 3070 8 GB，驅動 610.88（支援 CUDA 13） | PyPI 上 torch 2.15.0 Linux wheel 綁 CUDA 13.2，驅動夠新 |
 | 磁碟、記憶體 | `/` 剩 934 GB；RAM 15 GB；20 核 | 下載量不是空間問題 |
 | 專案位置 | 在 Windows 檔案系統（WSL 看到的是 `/mnt/c/...`） | venv、模型、執行中的程式不能放 `/mnt/c`（9P 很慢，`import torch` 可能就超過 AC-12 的 60 秒）→ 見「資料位置」 |
+| T0 套件安裝 | 主要 chat 實測：`uv pip install` 57 秒；dev venv `~/.venvs/mini-ai-nas-dev` 佔 **5.4 GB**（torch 2.15.0+cu132 和 CUDA 13 套件）。實際版本 fastapi 0.165.2、uvicorn 0.56.0、numpy 2.5.5、pillow 13.0.0、httpx 0.29.0、torch 2.15.0、transformers 5.27.0、huggingface-hub 2.6.0 | 版本釘在 `requirements.txt`、`requirements-ml.txt` |
+| T0 GPU | `torch.cuda.is_available()` = True，`RTX 3070` | AC-9 GPU 路徑可驗 |
+| T0 模型檔 | revision `36e679e…` 只有 `config.json`、`preprocessor_config.json`、`vocab.txt`、`pytorch_model.bin` 四個在清單內；**沒有** `tokenizer_config.json`、`special_tokens_map.json`、`tokenizer.json` | 清單保留（不存在的檔名不出錯），四個檔就夠離線載入 |
+| T0 離線載入 | 用 `unshare -rn`（無網路的命名空間，確認連 huggingface.co 失敗）＋`HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`：processor（`BertTokenizer`）和 model 都載入成功，0.2 秒；transformers 5.27 能載 `.bin` | 不必降版 |
+| T0 **API 變化** | transformers 5.27 的 `get_image_features`／`get_text_features` **回傳 `BaseModelOutputWithPooling`，不是 tensor**；投影後的 512 維向量在 `.pooler_output` | `ClipEmbedder` 要取 `.pooler_output`（是 tensor 時直接用），再做 L2 正規化 |
+| T0 速度 | 單張影像推論：GPU 7.1 ms、CPU 105 ms（不含解碼和前處理） | AC-10「300 張 3 分鐘內」在 CPU 也有餘裕 |
+| T-V verify 轉送 | 主要 chat 實測：在 `C:\Users\owner\Desktop\Jack研究室\mini-ai-nas` 從 Git Bash 跑 `bash scripts/verify.sh`，轉到 WSL 用 dev venv 跑 unittest，印 PASS；照「`check-verify.sh` 在 WSL 裡跑」的指令跑，WSL 端 `pwd` 是 `/mnt/c/Users/owner/Desktop/Jack研究室/mini-ai-nas`，`git status` 和 Windows 端一致（沒有行尾差異），`PASS: all 1 mutation(s) caught` | 中文路徑沒有編碼問題 |
+| T0 分數 | 純色圖（紅、藍、綠）對顏色詞：對的那格最高（例如「紅色」對紅 0.417、對藍 0.389）；繁體和簡體分數幾乎相同（紅色 0.417／红色 0.401）；「一隻貓」對純色圖約 0.37 | 分數集中在 0.36～0.43，差距小：**低分門檻 0.30 很可能太低**（無關的圖也超過），T6 用真照片調整；繁體查詢初步看不需要繁轉簡 |
 
 ## 選定的模型
 

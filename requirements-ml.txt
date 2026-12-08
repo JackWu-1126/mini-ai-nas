@@ -1,0 +1,6 @@
+# Model inference (installed for the service and for manual model checks).
+# torch from PyPI's default Linux wheel ships CUDA 13.2 libraries (~4 GB installed).
+-r requirements.txt
+torch==2.15.0
+transformers==5.27.0
+huggingface-hub==2.6.0

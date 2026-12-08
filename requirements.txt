@@ -1,0 +1,6 @@
+# Service and tests (no ML). Tests only need this file.
+fastapi==0.165.2
+uvicorn==0.56.0
+numpy==2.5.5
+pillow==13.0.0
+httpx==0.29.0
