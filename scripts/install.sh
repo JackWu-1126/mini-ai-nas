@@ -7,7 +7,7 @@
 #   不是預設值時只部署程式碼，不碰 systemd、不寫 config.env。
 set -euo pipefail
 
-export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$HOME/.local/bin:$PATH:/usr/local/bin:/usr/bin:/bin"
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFAULT_ROOT="$HOME/.local/lib/mini-ai-nas"
@@ -18,7 +18,7 @@ DEMO_DIR="${NAS_DEMO_DIR:-$HOME/nas/demo-photos}"
 CREDITS_FILE="${NAS_CREDITS_FILE:-$HOME/nas/credits.csv}"
 MODEL_DIR="${NAS_MODEL_DIR:-$DATA_DIR/models/chinese-clip-vit-base-patch16}"
 CONFIG_DIR="$HOME/.config/mini-ai-nas"
-UNIT_DST="/etc/systemd/system/mini-ai-nas.service"
+UNIT_DST="${NAS_UNIT_DST:-/etc/systemd/system/mini-ai-nas.service}"
 VENV="$NAS_APP_ROOT/venv"
 APP="$NAS_APP_ROOT/app"
 
@@ -46,9 +46,13 @@ ask() {
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+[ "$(id -u)" -ne 0 ] || fail "不可以用 root 執行（服務會變成 User=root）；請用一般使用者執行，需要時腳本會自己呼叫 sudo"
+
 echo "部署目標：$NAS_APP_ROOT"
-if [ "$FULL" -eq 0 ]; then
-  echo "模式：只部署程式碼（不安裝或重啟 systemd 服務、不寫 config.env）"
+if [ "$NAS_APP_ROOT" != "$DEFAULT_ROOT" ]; then
+  echo "模式：NAS_APP_ROOT 不是預設值，只部署程式碼（不碰 systemd、不寫 config.env）"
+elif [ "$DEPLOY_ONLY" -eq 1 ]; then
+  echo "模式：只部署程式碼（不寫 config.env；若服務已安裝，結束前會問是否重啟）"
 fi
 
 # ---- 步驟：建 venv ----
@@ -85,11 +89,11 @@ step_samples() {
   ask "[範例圖庫：先看計畫] 下載 Open Images 中繼資料（約 44 MB）並印出各類可用張數與預估下載量，還不下載照片。" || return 0
   local py="$VENV/bin/python"
   [ -x "$py" ] || py="$(command -v python3)"
-  local env_args=(NAS_DATA_DIR="$DATA_DIR" NAS_PHOTO_DIR="$PHOTO_DIR" NAS_DEMO_DIR="$DEMO_DIR" NAS_CREDITS_FILE="$CREDITS_FILE")
-  ( cd "$REPO" && env "${env_args[@]}" "$py" scripts/fetch_sample_photos.py --plan ) \
+  local args=(--photo-dir "$PHOTO_DIR" --demo-dir "$DEMO_DIR" --credits "$CREDITS_FILE" --meta-dir "$DATA_DIR/openimages-meta")
+  ( cd "$REPO" && "$py" scripts/fetch_sample_photos.py --plan "${args[@]}" ) \
     || fail "範例圖庫計畫失敗（某類張數不足或下載錯誤），不降低標準，請回報"
   if ask "[範例圖庫：下載照片] 依上面的計畫下載約 300 張照片（約 50～80 MB，CC BY 2.0）到 $PHOTO_DIR 和 $DEMO_DIR，並寫出處清單 $CREDITS_FILE。"; then
-    ( cd "$REPO" && env "${env_args[@]}" "$py" scripts/fetch_sample_photos.py --yes )
+    ( cd "$REPO" && "$py" scripts/fetch_sample_photos.py --yes "${args[@]}" )
   fi
 }
 
@@ -106,9 +110,7 @@ step_deploy() {
   mkdir -p "$stage"
   git -C "$REPO" archive HEAD | tar -x -C "$stage"
   (
-    cd "$stage/web"
-    npm ci --prefer-offline
-    npm run build
+    cd "$stage/web" && npm ci --prefer-offline && npm run build
   ) || { rm -rf "$stage"; fail "前端建置失敗，沒有替換現有的 app"; }
   rm -rf "$stage/web/node_modules"
   if [ ! -f "$stage/web/dist/index.html" ]; then
@@ -122,7 +124,7 @@ step_deploy() {
   mv "$stage" "$APP"
   rm -rf "$NAS_APP_ROOT/app.old"
   echo "已部署：$APP"
-  if [ "$FULL" -eq 1 ] && [ -f "$UNIT_DST" ]; then
+  if [ "$NAS_APP_ROOT" = "$DEFAULT_ROOT" ] && [ -f "$UNIT_DST" ]; then
     if ask "[重啟服務] 用 sudo systemctl restart mini-ai-nas 讓新程式生效。"; then
       sudo systemctl restart mini-ai-nas
     fi

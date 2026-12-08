@@ -5,11 +5,11 @@ set -u
 APP_ROOT="${NAS_APP_ROOT:-$HOME/.local/lib/mini-ai-nas}"
 DATA_DIR="${NAS_DATA_DIR:-$HOME/.local/share/mini-ai-nas}"
 CONFIG_DIR="$HOME/.config/mini-ai-nas"
-UNIT_DST="/etc/systemd/system/mini-ai-nas.service"
+UNIT_DST="${NAS_UNIT_DST:-/etc/systemd/system/mini-ai-nas.service}"
 
 ask() {
   # 第二個參數 default：y 或 n（預設 n，使用者資料一律 n）
-  local default="${2:-y}" reply="" prompt="[Y/n]"
+  local default="${2:-n}" reply="" prompt="[Y/n]"
   [ "$default" = n ] && prompt="[y/N]"
   printf '\n%s\n' "$1"
   read -r -p "要執行嗎？$prompt " reply || true
@@ -17,22 +17,22 @@ ask() {
   case "$reply" in y|Y|yes|YES) return 0 ;; *) echo "略過。"; return 1 ;; esac
 }
 
-if ask "[服務] 停止並停用 mini-ai-nas，刪除 $UNIT_DST，daemon-reload，reset-failed（需要 sudo）。" y; then
+if ask "[服務] 停止並停用 mini-ai-nas，刪除 $UNIT_DST，daemon-reload，reset-failed（需要 sudo）。" n; then
   sudo systemctl disable --now mini-ai-nas
   sudo rm -f "$UNIT_DST"
   sudo systemctl daemon-reload
   sudo systemctl reset-failed mini-ai-nas 2>/dev/null || true
 fi
 
-if ask "[程式與 venv] 刪除 $APP_ROOT（含 app、app.new、app.old、venv）。" y; then
+if ask "[程式與 venv] 刪除 $APP_ROOT（含 app、app.new、app.old、venv）。" n; then
   rm -rf "$APP_ROOT"
 fi
 
-if ask "[狀態資料] 刪除 $DATA_DIR（索引、縮圖、模型、hf/torch 快取、Open Images 中繼資料、*.corrupt-*）。" y; then
+if ask "[狀態資料] 刪除 $DATA_DIR（索引、縮圖、模型、hf/torch 快取、Open Images 中繼資料、*.corrupt-*）。" n; then
   rm -rf "$DATA_DIR"
 fi
 
-if ask "[設定] 刪除 $CONFIG_DIR（config.env）。" y; then
+if ask "[設定] 刪除 $CONFIG_DIR（config.env）。" n; then
   rm -rf "$CONFIG_DIR"
 fi
 
