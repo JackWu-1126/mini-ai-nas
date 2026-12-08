@@ -22,5 +22,11 @@ photo folder not created|nas/indexer.py|s/root.mkdir(parents=True, exist_ok=True
 pooler_output ignored|nas/embedder.py|s/getattr(out, "pooler_output", out)/out/
 auto device ignores cuda check|nas/embedder.py|s/return "cuda" if cuda_available else "cpu"/return "cuda"/
 model lock removed|nas/embedder.py|s/with self._lock:/if True:/
+bad overwrite keeps indexed row|nas/indexer.py|s/if drop and rel in self._known:/if False:/
+whole batch failure skips files at once|nas/indexer.py|s/if self._embed_failures < EMBED_BATCH_RETRIES:/if False:/
+failed batch never tried one by one|nas/indexer.py|s/EMBED_BATCH_RETRIES = 3 /EMBED_BATCH_RETRIES = 99 /
+memory index not loaded on first poll|nas/indexer.py|s/if wrote or first:/if wrote:/
+quick_check result ignored|nas/store.py|s/if result != "ok":/if False:/
+vanished candidate stays queued|nas/indexer.py|s/            del self._cand\[rel\]/            pass/
 #
 # ---- frontend (T2) ----

@@ -409,19 +409,116 @@ class BadFileTest(IndexerCase):
         self.settle()
         self.assertEqual(self.paths(), ["later.jpg"])
 
-    def test_embedder_failure_does_not_raise_and_is_logged_once(self):
+    def test_always_failing_embedder_retries_then_skips_without_raising(self):
         class Boom(FakeEmbedder):
             def embed_images(self, images):
                 raise RuntimeError("cuda oom")
 
         self.indexer = self.new_indexer(embedder=Boom())
         make_image(self.photos / "a.png", RED)
-        with self.assertLogs("nas.indexer", logging.WARNING) as cm:
-            self.settle()
-        self.assertEqual(len(cm.output), 1)
-        self.assertEqual(self.paths(), [])
+        self.poll(1)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(1)  # failure 1: file stays queued
+        self.assertEqual(self.indexer.status()["pending"], 1)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(2)  # failures 2 and 3: now tried alone, fails alone -> skipped
+        self.assertEqual((self.paths(), self.indexer.status()["pending"]), ([], 0))
         with self.assertNoLogs("nas.indexer", logging.WARNING):
             self.poll(2)
+
+    def test_transient_batch_failure_is_retried_and_everything_gets_indexed(self):
+        class Flaky(FakeEmbedder):
+            fails = 1
+
+            def embed_images(self, images):
+                if self.fails > 0:
+                    self.fails -= 1
+                    raise RuntimeError("transient")
+                return super().embed_images(images)
+
+        flaky = Flaky()
+        self.indexer = self.new_indexer(embedder=flaky)
+        for name, c in (("a.png", RED), ("b.png", GREEN), ("c.png", BLUE)):
+            make_image(self.photos / name, c)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(4)
+        self.assertEqual(self.paths(), ["a.png", "b.png", "c.png"])
+
+    def test_one_poison_file_does_not_drag_down_the_rest_of_its_batch(self):
+        class Poison(FakeEmbedder):
+            def embed_images(self, images):
+                if any(img.getpixel((0, 0)) == BLUE for img in images):
+                    raise RuntimeError("bad image")
+                return super().embed_images(images)
+
+        self.indexer = self.new_indexer(embedder=Poison())
+        for name, c in (("a.png", RED), ("b_poison.png", BLUE), ("c.png", GREEN)):
+            make_image(self.photos / name, c)
+        with self.assertLogs("nas.indexer", logging.WARNING) as cm:
+            self.poll(6)
+        self.assertEqual(self.paths(), ["a.png", "c.png"])
+        self.assertEqual(sum("b_poison.png" in l for l in cm.output), 1)
+        self.assertEqual(self.indexer.status()["pending"], 0)
+
+    def test_indexed_path_overwritten_with_non_image_leaves_index(self):
+        make_image(self.photos / "a.png", RED)
+        make_image(self.photos / "b.png", GREEN)
+        self.settle()
+        sha = self.store.get_photo(self.store.list_photos()[0]["id"])["sha256"]
+        (self.photos / "a.png").write_bytes(b"not an image at all" * 5)
+        with self.assertLogs("nas.indexer", logging.WARNING) as cm:
+            self.settle()
+        self.assertEqual(sum("a.png" in l for l in cm.output), 1)
+        self.assertEqual(self.paths(), ["b.png"])
+        self.assertEqual(self.indexer.status()["indexed"], 1)
+        self.assertNotIn("a.png", self.top("紅"))
+        self.assertEqual(self.store.get_blob(sha)["orphaned_at"], self.wall.t)
+        self.assertEqual((self.photos / "a.png").read_bytes(), b"not an image at all" * 5)  # file untouched
+        with self.assertNoLogs("nas.indexer", logging.WARNING):
+            self.poll(2)
+
+    def test_indexed_path_overwritten_with_oversize_file_leaves_index(self):
+        self.settings = Settings.from_env({**self.env, "NAS_MAX_FILE_MB": "1"}, home=self.root)
+        self.indexer = self.new_indexer()
+        make_image(self.photos / "a.png", RED)
+        self.settle()
+        self.assertEqual(self.paths(), ["a.png"])
+        make_image(self.photos / "a.png", RED, size=(40, 40))
+        with open(self.photos / "a.png", "ab") as f:
+            f.write(b"\0" * (1024 * 1024 + 10))
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.settle()
+        self.assertEqual((self.paths(), self.indexer.status()["indexed"]), ([], 0))
+        self.assertTrue((self.photos / "a.png").exists())
+
+    def test_indexed_path_overwritten_with_oversize_pixels_leaves_index(self):
+        self.settings = Settings.from_env({**self.env, "NAS_MAX_PIXELS": "10000"}, home=self.root)
+        self.indexer = self.new_indexer()
+        make_image(self.photos / "a.png", RED, size=(50, 50))
+        self.settle()
+        make_image(self.photos / "a.png", RED, size=(120, 100))
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.settle()
+        self.assertEqual(self.paths(), [])
+
+    def test_candidate_deleted_before_it_stabilizes(self):
+        make_image(self.photos / "a.png", RED)
+        self.poll()
+        self.assertEqual(self.indexer.status()["pending"], 1)
+        os.remove(self.photos / "a.png")
+        self.poll(2)
+        self.assertEqual((self.indexer.status()["pending"], self.paths()), (0, []))
+
+    def test_restart_without_changes_loads_memory_index_on_first_poll(self):
+        make_image(self.photos / "a.png", RED)
+        make_image(self.photos / "b.png", GREEN)
+        self.settle()
+        self.indexer = self.new_indexer()
+        self.assertEqual(len(self.indexer.index), 0)
+        self.indexer.poll_once()  # nothing changed on disk
+        self.assertEqual(len(self.indexer.index), 2)
+        self.assertEqual(self.top("紅")[0], "a.png")
+        self.assertEqual(self.indexer.embedded_since_start, 0)
 
     def test_bad_file_does_not_block_others(self):
         (self.photos / "a_bad.png").write_text("junk")

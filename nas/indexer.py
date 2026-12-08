@@ -24,6 +24,7 @@ log = logging.getLogger("nas.indexer")
 STABLE_SECONDS = 1.0
 GPU_BATCH = 16
 CPU_BATCH = 4
+EMBED_BATCH_RETRIES = 3  # whole-batch failures before files are tried one by one
 
 
 @dataclass
@@ -70,6 +71,9 @@ class Indexer:
         self._first_poll = True
         self._root_missing_warned = False
         self._backlog = False
+        self._embed_failures = 0
+        self._known: dict = {}
+        self._drop: list[str] = []
         root = Path(settings.photo_dir)
         if not root.exists():
             root.mkdir(parents=True, exist_ok=True)
@@ -127,8 +131,10 @@ class Indexer:
                     files[rel] = (entry.path, key)
         return files, ignored
 
-    def _skip(self, rel: str, key: tuple, reason: str) -> None:
+    def _skip(self, rel: str, key: tuple, reason: str, drop: bool = True) -> None:
         self._cand.pop(rel, None)
+        if drop and rel in self._known:
+            self._drop.append(rel)  # an indexed path turned bad: take it out of the index (file untouched)
         self._report_once(rel, key, logging.WARNING, reason)
 
     # ---- one reconcile pass -------------------------------------------
@@ -143,6 +149,8 @@ class Indexer:
         self._root_missing_warned = False
         files, ignored = scanned
         known = self.store.known_paths()
+        self._known = known
+        self._drop = []
 
         for rel in [r for r in self._cand if r not in files]:
             del self._cand[rel]
@@ -177,7 +185,7 @@ class Indexer:
                 try:
                     cand.sha = sha256_file(abspath)
                 except OSError as exc:
-                    self._skip(rel, key, f"無法讀取（{exc}）")
+                    self._skip(rel, key, f"無法讀取（{exc}）", drop=False)
                     continue
             if self.store.has_blob(cand.sha):
                 reuse.append(rel)
@@ -186,6 +194,7 @@ class Indexer:
 
         loaded, vectors = self._embed_batch(groups, files)
 
+        gone = gone + [rel for rel in self._drop if rel not in gone]
         wrote = bool(gone or reuse or loaded)
         if wrote:
             wall = self.wall_clock()
@@ -240,14 +249,33 @@ class Indexer:
             return [], []
         try:
             vectors = embedder.embed_images([item.image for item in loaded])
+            self._embed_failures = 0
         except Exception as exc:
-            for item in loaded:
-                for rel in groups[item.sha]:
-                    self._skip(rel, files[rel][1], f"向量計算失敗（{type(exc).__name__}）")
-            return [], []
+            self._embed_failures += 1
+            if self._embed_failures < EMBED_BATCH_RETRIES:
+                log.warning("向量計算失敗（第 %d 次），下一輪重試：%s", self._embed_failures, type(exc).__name__)
+                self._backlog = False
+                return [], []
+            loaded, vectors = self._embed_one_by_one(embedder, loaded, groups, files)
         for item in loaded:
             self._write_thumb(item)
         return loaded, vectors
+
+    def _embed_one_by_one(self, embedder, loaded, groups, files):
+        """After repeated whole-batch failures: only files that fail on their own are marked bad."""
+        good, vectors = [], []
+        for item in loaded:
+            try:
+                vec = embedder.embed_images([item.image])[0]
+            except Exception as exc:
+                for rel in groups[item.sha]:
+                    self._skip(rel, files[rel][1], f"向量計算失敗（{type(exc).__name__}）")
+                continue
+            good.append(item)
+            vectors.append(vec)
+        if good:
+            self._embed_failures = 0
+        return good, vectors
 
     def _write_thumb(self, item: _Loaded) -> None:
         path = thumb_path(self.settings.thumbs_dir, item.sha)

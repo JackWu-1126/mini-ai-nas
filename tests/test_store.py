@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -64,6 +65,35 @@ class OpenTest(StoreTestCase):
         self.assertEqual(s.list_photos(), [])
         self.assertEqual(s.get_meta("schema_version"), str(SCHEMA_VERSION))
         self.assertEqual((self.db.parent / next(n for n in corrupt if n.startswith("index.sqlite3.corrupt"))).read_bytes()[:8], b"this is ")
+
+    def test_quick_check_not_ok_is_treated_as_corruption(self):
+        self.open().close()  # a valid database exists
+        real_connect = sqlite3.connect
+
+        class Cursor:
+            def fetchone(self):
+                return ("*** in database main ***\nPage 2: btree error",)
+
+        class Proxy:
+            def __init__(self, conn):
+                self._c = conn
+
+            def execute(self, sql, *a):
+                if sql.strip().upper() == "PRAGMA QUICK_CHECK":
+                    return Cursor()
+                return self._c.execute(sql, *a)
+
+            def close(self):
+                self._c.close()
+
+        def fake_connect(target, *a, **kw):
+            conn = real_connect(target, *a, **kw)
+            return Proxy(conn) if kw.get("uri") else conn
+
+        with mock.patch("nas.store.sqlite3.connect", fake_connect), self.assertLogs("nas.store", "ERROR"):
+            s = self.open()
+        self.assertEqual(len([n for n in self.names() if ".corrupt-" in n]), 1)
+        self.assertEqual(s.list_photos(), [])
 
     def make_old_db(self, version):
         self.db.parent.mkdir(parents=True, exist_ok=True)
