@@ -1,0 +1,23 @@
+[Unit]
+Description=mini-ai-nas local photo search
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+EnvironmentFile=@HOME@/.config/mini-ai-nas/config.env
+Environment=HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=@DATA@/hf TORCH_HOME=@DATA@/torch PYTHONUNBUFFERED=1
+WorkingDirectory=@APP@
+ExecStart=@VENV@/bin/python -m nas
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
