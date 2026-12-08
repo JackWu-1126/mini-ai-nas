@@ -37,6 +37,10 @@ BACKEND_CHECKS=(
 
 # ---- frontend checks (T2 owns this block) ----
 FRONTEND_CHECKS=(
+  "frontend npm ci|h=\$(sha256sum web/package-lock.json | cut -d' ' -f1); if [ -d web/node_modules ] && [ \"\$(cat web/node_modules/.lock-sha 2>/dev/null)\" = \"\$h\" ]; then echo 'package-lock.json unchanged, skip npm ci'; else npm --prefix web ci --prefer-offline --no-audit --no-fund && echo \"\$h\" > web/node_modules/.lock-sha; fi"
+  "frontend typecheck|npm --prefix web run typecheck"
+  "frontend vitest|npm --prefix web test -- --run"
+  "frontend build|npm --prefix web run build"
 )
 # ---- end frontend checks ----
 
