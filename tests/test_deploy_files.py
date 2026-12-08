@@ -24,9 +24,11 @@ FAKES = {
            'case "$*" in *archive*) tar -c -C "$FAKE_ARCHIVE_SRC" . ;; esac\nexit 0\n',
     "npm": FAKE_BASH + 'echo "npm $*" >> "$FAKE_LOG"\n'
            'if [ "$1" = ci ] && [ -n "${FAKE_NPM_CI_FAIL:-}" ]; then exit 1; fi\n'
+           'if [ "$1" = ci ]; then mkdir -p node_modules/pkg; fi\n'
            'if [ "$1" = run ] && [ -z "${FAKE_NO_DIST:-}" ]; then\n'
            '  mkdir -p dist/assets; echo \'<div id="root"></div>\' > dist/index.html\n'
-           '  echo "x" > dist/assets/app.js\nfi\nexit 0\n',
+           '  echo "x" > dist/assets/app.js\n'
+           '  if [ -n "${FAKE_NO_INDEX:-}" ]; then rm dist/index.html; fi\nfi\nexit 0\n',
     "id": FAKE_BASH + 'if [ "$1" = -u ] && [ -n "${FAKE_ROOT:-}" ]; then echo 0; exit 0; fi\n'
           'exec /usr/bin/id "$@"\n',
 }
@@ -99,6 +101,23 @@ class InstallTest(DeployHarness):
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue((root / "app" / "marker").is_file())
         self.assertFalse((root / "app.new").exists())
+
+    def test_missing_index_html_alone_fails(self):
+        root = self.tmp / "custom"
+        self.mark_old_app(root)
+        r = self.run_script("install.sh", ["--deploy-only"], "y\n",
+                            NAS_APP_ROOT=str(root), FAKE_NO_INDEX="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue((root / "app" / "marker").is_file())
+        self.assertFalse((root / "app.new").exists())
+
+    def test_custom_root_full_install_only_deploys(self):
+        root = self.tmp / "custom"
+        self.unit.write_text("x")
+        r = self.run_script("install.sh", [], "y\n" * 8, NAS_APP_ROOT=str(root))
+        self.assertTrue((root / "app" / "web" / "dist" / "index.html").is_file(), r.stdout + r.stderr)
+        self.assertFalse(any(c.startswith(("sudo", "systemctl", "uv")) for c in self.calls()))
+        self.assertFalse((self.home / ".config" / "mini-ai-nas" / "config.env").exists())
 
     def test_npm_ci_failure_fails_and_keeps_old_app(self):
         root = self.tmp / "custom"
