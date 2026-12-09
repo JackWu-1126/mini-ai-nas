@@ -45,6 +45,46 @@ sample license filter wrong|scripts/fetch_sample_photos.py|s|licenses/by/2.0/"|l
 sample core minimum lowered|scripts/fetch_sample_photos.py|s/MIN_PER_CORE = 12/MIN_PER_CORE = 11/
 sample download timeout changed|scripts/fetch_sample_photos.py|s/TIMEOUT = 30/TIMEOUT = 10/
 sample inside() without realpath|scripts/fetch_sample_photos.py|s/os.path.realpath(child), os.path.realpath(parent)/os.path.abspath(child), os.path.abspath(parent)/
+listen address 0.0.0.0|nas/__main__.py|s/HOST = "127.0.0.1"/HOST = "0.0.0.0"/
+search limit 21|nas/search.py|s/TOP_K = 20/TOP_K = 21/
+200 char check removed|nas/search.py|s/if len(q) > MAX_QUERY_CHARS:/if False:/
+200 char limit becomes 199|nas/search.py|s/MAX_QUERY_CHARS = 200/MAX_QUERY_CHARS = 199/
+realpath not checked inside photo folder|nas/api.py|s/if not _inside(os.path.realpath(joined), os.path.realpath(root)):/if False:/
+symlink checks removed|nas/api.py|s/if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):/if False:/;s/os.O_RDONLY | os.O_NOFOLLOW/os.O_RDONLY/
+allowed hosts gains wildcard|nas/api.py|s/ALLOWED_HOSTS = \["localhost", "127.0.0.1"\]/ALLOWED_HOSTS = ["localhost", "127.0.0.1", "*"]/
+thumb max-age when v does not match|nas/api.py|s/cache = CACHE_VERSIONED if v == photo\["sha256"\] else CACHE_REVALIDATE/cache = CACHE_VERSIONED/
+thumb never cached|nas/api.py|s/cache = CACHE_VERSIONED if v == photo\["sha256"\] else CACHE_REVALIDATE/cache = CACHE_REVALIDATE/
+etag not compared (no 304)|nas/api.py|s/if item == etag or item == "\*":/if False:/
+etag is not the current sha256|nas/api.py|s/etag = f'"{photo\["sha256"\]}"'/etag = '"static"'/
+content type from png mapped to jpeg|nas/api.py|s/"PNG": "image\/png"/"PNG": "image\/jpeg"/
+unknown format served anyway|nas/api.py|s/if media_type is None:/if False:/
+dist missing returns 200|nas/api.py|s/status_code=503/status_code=200/
+dist 503 check removed|nas/api.py|s/has_dist = (dist \/ "index.html").is_file()/has_dist = True/
+loading state not reported|nas/search.py|s/if embedder is None:/if False:/
+low match inverted|nas/search.py|s/hits\[0\].score < threshold/hits[0].score > threshold/
+low match includes equal|nas/search.py|s/hits\[0\].score < threshold/hits[0].score <= threshold/
+score not rounded|nas/search.py|s/round(hit.score, 4)/hit.score/
+query not stripped|nas/search.py|s/q = (q if isinstance(q, str) else "").strip()/q = (q if isinstance(q, str) else "")/
+credits not reloaded on mtime change|nas/credits.py|s/if sig != self._sig:/if self._sig is None and sig is not None:/
+credits lookup by wrong key|nas/credits.py|s/rows\[sha.lower()\]/rows[sha.lower() + "x"]/
+credits missing author not null|nas/credits.py|s/return value or None/return value/
+status model_ready always true|nas/api.py|s/"model_ready": embedder is not None/"model_ready": True/
+status indexed from wrong source|nas/api.py|s/"indexed": status\["indexed"\]/"indexed": 0/
+photo list unsorted source changed|nas/api.py|s/return store.list_photos()/return store.list_photos()[::-1]/
+cors middleware added|nas/api.py|s/    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)/    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS); from starlette.middleware.cors import CORSMiddleware; app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"])/
+model load failure exits 0|nas/__main__.py|s/exit_fn(1)/exit_fn(0)/
+model load not retried|nas/__main__.py|s/            continue/            break/
+proxy headers trusted|nas/__main__.py|s/proxy_headers=False/proxy_headers=True/
+server header shown|nas/__main__.py|s/server_header=False/server_header=True/
+forbidden import allowed in scan|tests/test_no_network.py|s/"torch", "transformers", "requests"/"transformers", "requests"/
+service imports urllib.request|nas/search.py|s/^TOP_K = 20/import urllib.request\nTOP_K = 20/
+license_url always null|nas/api.py|s/"license_url": credit\["license_url"\]/"license_url": None/
+author_profile_url always null|nas/api.py|s/"author_profile_url": credit\["author_profile_url"\]/"author_profile_url": None/
+first model factory hard-coded to cpu|nas/__main__.py|s/ClipEmbedder(settings.model_dir, settings.device)/ClipEmbedder(settings.model_dir, "cpu")/
+retry factory not forced to cpu|nas/__main__.py|s/ClipEmbedder(settings.model_dir, "cpu")/ClipEmbedder(settings.model_dir, settings.device)/
+sibling folder with same prefix accepted|nas/api.py|s/root_real.rstrip(os.sep) + os.sep/root_real.rstrip(os.sep)/
+threshold fixed at 0.3|nas/api.py|s/credits, settings.low_score_threshold)/credits, 0.3)/
+status device hard-coded|nas/api.py|s/"device": getattr(embedder, "device", None) if embedder is not None else None/"device": "cpu"/
 #
 # ---- frontend (T2) ----
 bar width not divided by max|web/src/App.tsx|s|(score / max) \* 100|score * 100|
