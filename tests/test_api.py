@@ -102,6 +102,19 @@ class SearchApiTest(ApiCase):
         self.assertTrue(self.search("綠").json()["low_match"])  # red vs green: score 0
         self.assertEqual(self.search("紅").json()["threshold"], self.settings.low_score_threshold)
 
+    def test_threshold_comes_from_settings(self):
+        import dataclasses
+
+        self.settings = dataclasses.replace(self.settings, low_score_threshold=0.42)
+        self.start_app()
+        ti.make_image(self.photos / "r.png", RED)
+        self.settle()
+        body = self.search("紅").json()
+        self.assertEqual(body["threshold"], 0.42)
+        self.assertFalse(body["low_match"])
+        self.assertEqual(self.search("沒有顏色").json()["threshold"], 0.42)
+        self.assertTrue(self.search("綠").json()["low_match"])
+
     def test_bad_body_is_error_json(self):
         res = self.client.post("/api/search", content=b"not json", headers={"Content-Type": "application/json"})
         self.assertEqual(res.status_code, 422)
@@ -141,6 +154,12 @@ class StatusAndListTest(ApiCase):
         self.poll()
         body = self.client.get("/api/status").json()
         self.assertEqual((body["indexed"], body["pending"], body["embedded_since_start"]), (1, 0, 1))
+
+    def test_status_device_comes_from_the_embedder(self):
+        self.embedder.device = "cuda"
+        self.assertEqual(self.client.get("/api/status").json()["device"], "cuda")
+        self.embedder.device = "cpu"
+        self.assertEqual(self.client.get("/api/status").json()["device"], "cpu")
 
     def test_status_while_model_loading(self):
         self.ready = False
@@ -318,6 +337,8 @@ class PhotoDetailTest(ApiCase):
         res = self.client.get(f"/api/photos/{pid}").json()
         self.assertEqual((res["author"], res["license"], res["title"]), ("Jane", "CC BY 2.0", "紅色"))
         self.assertEqual(res["source_url"], "https://f/1")
+        self.assertEqual(res["author_profile_url"], "https://f/jane")
+        self.assertEqual(res["license_url"], "https://cc/by/2.0")
         self.assertEqual(self.search("紅").json()["results"][0]["author"], "Jane")
 
     def test_credits_follow_content_after_rename(self):  # AC-19
@@ -391,6 +412,18 @@ class PathSafetyTest(ApiCase):
         ti.make_image(self.photos / "other.png", GREEN)
         self._symlink(self.photos / "other.png")
         self.assertEqual(self.full().status_code, 404)
+
+    def test_sibling_folder_with_same_prefix_is_rejected(self):  # AC-15
+        from nas.api import _inside
+
+        self.assertFalse(_inside("/data/photos-old/x.jpg", "/data/photos"))
+        self.assertTrue(_inside("/data/photos/x.jpg", "/data/photos"))
+        self.assertTrue(_inside("/data/photos", "/data/photos"))
+        sibling = Path(self.tmp.name) / "photos-old"
+        sibling.mkdir()
+        Image.new("RGB", (3, 3)).save(sibling / "x.png")
+        self.assertIsNone(open_photo_file(self.photos, "../photos-old/x.png"))
+        self.assertIsNotNone(open_photo_file(self.photos, "a.png"))
 
     def test_directory_is_not_served(self):
         (self.photos / "sub").mkdir()

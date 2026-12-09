@@ -99,6 +99,36 @@ class MainTest(unittest.TestCase):
             entry.main(env=self.env, run_server=run, exit_fn=exit_fn, embedder_factories=[BrokenFake])
         self.assertEqual(seen["called"], mock.call(1))
 
+    def test_default_factories_use_configured_device_then_cpu(self):
+        from nas.config import Settings
+
+        made = []
+
+        class Recorder:
+            model_id = "rec"
+
+            def __init__(self, model_dir, device_setting="auto"):
+                made.append((str(model_dir), device_setting))
+
+        settings = Settings.from_env({**self.env, "NAS_DEVICE": "cuda", "NAS_MODEL_DIR": "/m/dir"})
+        with mock.patch.object(entry, "ClipEmbedder", Recorder):
+            first, second = entry.default_factories(settings)
+            first()
+            second()
+        self.assertEqual(made, [("/m/dir", "cuda"), ("/m/dir", "cpu")])
+
+    def test_main_uses_default_factories_when_none_given(self):
+        made = []
+
+        class Recorder(LoadableFake):
+            def __init__(self, model_dir, device_setting="auto"):
+                super().__init__()
+                made.append(device_setting)
+
+        with mock.patch.object(entry, "ClipEmbedder", Recorder):
+            entry.main(env={**self.env, "NAS_DEVICE": "cpu"}, run_server=mock.Mock(), exit_fn=mock.Mock())
+        self.assertEqual(made[0], "cpu")
+
     def test_store_opened_with_model_id_before_model_loads(self):
         entry.main(env=self.env, run_server=mock.Mock(), exit_fn=mock.Mock(),
                    embedder_factories=[lambda: BrokenFake(model_id="fake-x")])
