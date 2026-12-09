@@ -31,6 +31,7 @@
 | T0 **API 變化** | transformers 5.27 的 `get_image_features`／`get_text_features` **回傳 `BaseModelOutputWithPooling`，不是 tensor**；投影後的 512 維向量在 `.pooler_output` | `ClipEmbedder` 要取 `.pooler_output`（是 tensor 時直接用），再做 L2 正規化 |
 | T0 速度 | 單張影像推論：GPU 7.1 ms、CPU 105 ms（不含解碼和前處理） | AC-10「300 張 3 分鐘內」在 CPU 也有餘裕 |
 | T-V verify 轉送 | 主要 chat 實測：在 `C:\Users\owner\Desktop\Jack研究室\mini-ai-nas` 從 Git Bash 跑 `bash scripts/verify.sh`，轉到 WSL 用 dev venv 跑 unittest，印 PASS；照「`check-verify.sh` 在 WSL 裡跑」的指令跑，WSL 端 `pwd` 是 `/mnt/c/Users/owner/Desktop/Jack研究室/mini-ai-nas`，`git status` 和 Windows 端一致（沒有行尾差異），`PASS: all 1 mutation(s) caught` | 中文路徑沒有編碼問題 |
+| T6 實機驗收 | 2026-12-09，300 張 Open Images CC BY 2.0 照片：GPU 從零索引 10.3 秒、CPU 32.3 秒；新照片 2.0 秒可搜、刪除 1.0 秒消失；重啟重算 0 張；搜尋 6～15 ms；海邊／貓／披薩／雪山／夜晚的城市前 5 名皆 5／5。使用者執行 install.sh 裝成 systemd 服務：執行帳號 `owner`、只聽 127.0.0.1:18650、Windows 經 localhost 回 200（`IPAddressDeny` 不影響轉送）；`wsl --shutdown` 後重開，服務 2 秒啟動、約 8 秒模型可用；`systemd-run -p IPAddressDeny=any -p IPAddressAllow=localhost curl https://example.com` 失敗（Could not resolve host），不加限制回 200 | AC-7、8、9、10、11、12、16 手動部分通過；低分門檻依實測改為 0.40 |
 | T0 分數 | 純色圖（紅、藍、綠）對顏色詞：對的那格最高（例如「紅色」對紅 0.417、對藍 0.389）；繁體和簡體分數幾乎相同（紅色 0.417／红色 0.401）；「一隻貓」對純色圖約 0.37 | 分數集中在 0.36～0.43，差距小：**低分門檻 0.30 很可能太低**（無關的圖也超過），T6 用真照片調整；繁體查詢初步看不需要繁轉簡 |
 
 ## 選定的模型
