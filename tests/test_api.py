@@ -288,6 +288,18 @@ class CacheTest(ApiCase):
             self.assertEqual(res.headers["Content-Type"], mime, name)
 
 
+class UnknownFormatTest(ApiCase):
+    def test_unknown_blob_format_is_not_served(self):
+        ti.make_image(self.photos / "a.png", RED)
+        self.settle()
+        conn = sqlite3.connect(self.settings.db_path)
+        conn.execute("UPDATE blobs SET format = 'GIF'")
+        conn.commit()
+        conn.close()
+        pid = self.photo_id("a.png")
+        self.assertEqual(self.client.get(f"/api/photos/{pid}/full").status_code, 404)
+
+
 class PhotoDetailTest(ApiCase):
     def test_detail_with_and_without_credits(self):  # AC-13, AC-19
         ti.make_image(self.photos / "a.png", RED, size=(8, 6))
