@@ -80,7 +80,7 @@ class Settings:
             data_dir=data_dir,
             credits_file=path("NAS_CREDITS_FILE", home / "nas/credits.csv"),
             model_dir=path("NAS_MODEL_DIR", data_dir / "models/chinese-clip-vit-base-patch16"),
-            low_score_threshold=number("NAS_LOW_SCORE_THRESHOLD", 0.30, float, 0.0),
+            low_score_threshold=number("NAS_LOW_SCORE_THRESHOLD", 0.40, float, 0.0),
             max_file_mb=number("NAS_MAX_FILE_MB", 50, int, 1),
             max_pixels=number("NAS_MAX_PIXELS", 50_000_000, int, 1),
             poll_seconds=number("NAS_POLL_SECONDS", 1.0, float, 0.01),

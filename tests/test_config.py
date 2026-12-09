@@ -15,7 +15,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(s.thumbs_dir, Path("/home/u/.local/share/mini-ai-nas/thumbs"))
         self.assertEqual((s.port, s.device), (18650, "auto"))
         self.assertEqual((s.max_file_mb, s.max_pixels, s.poll_seconds), (50, 50_000_000, 1.0))
-        self.assertEqual(s.low_score_threshold, 0.30)
+        self.assertEqual(s.low_score_threshold, 0.40)
         self.assertEqual(s.max_file_bytes, 50 * 1024 * 1024)
 
     def test_overrides_and_tilde(self):
