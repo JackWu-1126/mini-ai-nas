@@ -37,6 +37,13 @@ bash scripts/install.sh --deploy-only
 
 WSL 啟動時 systemd 會自動啟動服務。
 
+不裝 systemd 服務、直接在 WSL 前景啟動（開發或臨時展示用，需要先有開發 venv、模型和已 build 的 `web/dist`）：
+
+```
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=~/.local/share/mini-ai-nas/hf \
+  ~/.venvs/mini-ai-nas-dev/bin/python -m nas
+```
+
 ## 資料位置
 
 | 東西 | 位置 | 設定 |
@@ -58,11 +65,18 @@ WSL 啟動時 systemd 會自動啟動服務。
 
 ## 實測數字
 
-T6 實測後填入：
+2026-12-09 在 i5-13600KF、RTX 3070 8 GB、WSL Ubuntu 24.04 上用 300 張範例照片實測：
 
-- 索引速度（GPU／CPU）：T6 實測後填入
-- 低分門檻 `NAS_LOW_SCORE_THRESHOLD`：T6 實測後填入
-- 搜尋延遲：T6 實測後填入
+| 項目 | 結果 |
+|---|---|
+| 從零建索引 300 張（GPU） | 模型載入 3.7 秒＋索引 6.6 秒，共 10.3 秒 |
+| 從零建索引 300 張（CPU，`NAS_DEVICE=cpu`） | 模型載入 3.2 秒＋索引 29.1 秒，共 32.3 秒 |
+| 重啟後 | 300 張全部沿用既有向量，重算 0 張 |
+| 新照片放進資料夾到可搜尋 | 2.0 秒 |
+| 刪除照片到從索引消失 | 1.0 秒 |
+| 搜尋延遲 | 約 6～15 毫秒（第一次約 130 毫秒） |
+| 中文搜尋品質 | 海邊、貓、披薩、雪山、夜晚的城市、狗、花、汽車：前 5 名都是 5／5 正確 |
+| 低分門檻 `NAS_LOW_SCORE_THRESHOLD` | 預設 0.40：相關查詢第一名 0.419～0.468，明顯無關的（太空人、鍵盤、足球、鋼琴）0.365～0.389 |
 
 ## 授權與出處
 
