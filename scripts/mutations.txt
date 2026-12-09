@@ -77,8 +77,7 @@ model load not retried|nas/__main__.py|s/            continue/            break/
 proxy headers trusted|nas/__main__.py|s/proxy_headers=False/proxy_headers=True/
 server header shown|nas/__main__.py|s/server_header=False/server_header=True/
 forbidden import allowed in scan|tests/test_no_network.py|s/"torch", "transformers", "requests"/"transformers", "requests"/
-service imports urllib.request|nas/search.py|s/^TOP_K = 20/import urllib.request
-TOP_K = 20/
+service imports urllib.request|nas/search.py|s/^TOP_K = 20/import urllib.request\nTOP_K = 20/
 license_url always null|nas/api.py|s/"license_url": credit\["license_url"\]/"license_url": None/
 author_profile_url always null|nas/api.py|s/"author_profile_url": credit\["author_profile_url"\]/"author_profile_url": None/
 first model factory hard-coded to cpu|nas/__main__.py|s/ClipEmbedder(settings.model_dir, settings.device)/ClipEmbedder(settings.model_dir, "cpu")/
