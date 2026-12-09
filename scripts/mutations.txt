@@ -35,9 +35,9 @@ outage backoff does not grow|nas/indexer.py|s/self._outage_level += 1/pass/
 batch success keeps failure count|nas/indexer.py|s/self._embed_ok()  # batch ok/pass/
 per-file success keeps failure count|nas/indexer.py|s/self._embed_ok()  # per-file ok/pass/
 failed batch retry keeps backlog spin|nas/indexer.py|s/self._backlog = False  # outage or all bad.*/pass/
-drop list not reset each poll|nas/indexer.py|s/^        self._drop = \[\]$/        pass/
-orphan time refreshed on repeat delete|nas/store.py|s/ AND orphaned_at IS NULL / /
 pixel limit boundary off by one|nas/imaging.py|s/if width \* height > max_pixels:/if width * height >= max_pixels:/
-batch retry keeps backlog spin|nas/indexer.py|s/^                self._backlog = False$/                pass/
+drop list not reset each poll|nas/indexer.py|s/^        self._drop = \[\]/        pass/
+orphan time refreshed on repeat delete|nas/store.py|s/ AND orphaned_at IS NULL / /
+batch retry keeps backlog spin|nas/indexer.py|s/^                self._backlog = False\r*$/                pass/
 #
 # ---- frontend (T2) ----
