@@ -25,6 +25,7 @@ STABLE_SECONDS = 1.0
 GPU_BATCH = 16
 CPU_BATCH = 4
 EMBED_BATCH_RETRIES = 3  # whole-batch failures before files are tried one by one
+BACKOFF_SECONDS = (5, 10, 30, 60)  # model outage: wait before the next attempt (capped at the last value)
 
 
 @dataclass
@@ -72,6 +73,8 @@ class Indexer:
         self._root_missing_warned = False
         self._backlog = False
         self._embed_failures = 0
+        self._outage_level = 0
+        self._embed_retry_at = 0.0
         self._known: dict = {}
         self._drop: list[str] = []
         root = Path(settings.photo_dir)
@@ -145,6 +148,9 @@ class Indexer:
             if not self._root_missing_warned:
                 log.warning("照片資料夾不見了，略過這次掃描：%s", self.settings.photo_dir)
                 self._root_missing_warned = True
+            if self._first_poll:  # still serve what the index already knows
+                self.index.replace(self.store.index_rows())
+                self._first_poll = False
             return
         self._root_missing_warned = False
         files, ignored = scanned
@@ -228,6 +234,8 @@ class Indexer:
     def _embed_batch(self, groups, files):
         """Embed at most one batch of distinct contents; returns (loaded, vectors)."""
         self._backlog = False
+        if self.clock() < self._embed_retry_at:
+            return [], []  # model outage backoff: not due yet
         embedder = self.embedder_provider() if groups else None
         if embedder is None:
             return [], []
@@ -249,7 +257,7 @@ class Indexer:
             return [], []
         try:
             vectors = embedder.embed_images([item.image for item in loaded])
-            self._embed_failures = 0
+            self._embed_ok()  # batch ok
         except Exception as exc:
             self._embed_failures += 1
             if self._embed_failures < EMBED_BATCH_RETRIES:
@@ -257,26 +265,44 @@ class Indexer:
                 self._backlog = False
                 return [], []
             loaded, vectors = self._embed_one_by_one(embedder, loaded, groups, files)
+            if not loaded:
+                self._backlog = False  # outage or all bad: do not spin, wait for the next interval
+                return [], []
         for item in loaded:
             self._write_thumb(item)
         return loaded, vectors
 
+    def _embed_ok(self) -> None:
+        self._embed_failures = 0
+        self._outage_level = 0
+        self._embed_retry_at = 0.0
+
     def _embed_one_by_one(self, embedder, loaded, groups, files):
-        """After repeated whole-batch failures: only files that fail on their own are marked bad."""
-        good, vectors = [], []
+        """After repeated whole-batch failures, try each file alone.
+
+        If some succeed, the ones that fail are bad files. If every one fails, it is a model outage:
+        blame no file, keep everything queued and retry later with backoff.
+        """
+        good, vectors, failed = [], [], []
         for item in loaded:
             try:
                 vec = embedder.embed_images([item.image])[0]
             except Exception as exc:
-                for rel in groups[item.sha]:
-                    self._skip(rel, files[rel][1], f"向量計算失敗（{type(exc).__name__}）")
+                failed.append((item, exc))
                 continue
             good.append(item)
             vectors.append(vec)
-        if good:
-            self._embed_failures = 0
+        if not good:
+            delay = BACKOFF_SECONDS[min(self._outage_level, len(BACKOFF_SECONDS) - 1)]
+            self._outage_level += 1
+            self._embed_retry_at = self.clock() + delay
+            log.warning("模型暫時無法計算向量，%d 秒後重試（不會略過任何檔案）：%s", delay, type(failed[0][1]).__name__)
+            return [], []
+        for item, exc in failed:
+            for rel in groups[item.sha]:
+                self._skip(rel, files[rel][1], f"向量計算失敗（{type(exc).__name__}）")
+        self._embed_ok()  # per-file ok
         return good, vectors
-
     def _write_thumb(self, item: _Loaded) -> None:
         path = thumb_path(self.settings.thumbs_dir, item.sha)
         path.parent.mkdir(parents=True, exist_ok=True)

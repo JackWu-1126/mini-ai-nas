@@ -409,22 +409,155 @@ class BadFileTest(IndexerCase):
         self.settle()
         self.assertEqual(self.paths(), ["later.jpg"])
 
-    def test_always_failing_embedder_retries_then_skips_without_raising(self):
+    def test_total_embedder_outage_blames_no_file_and_keeps_queue(self):
         class Boom(FakeEmbedder):
             def embed_images(self, images):
-                raise RuntimeError("cuda oom")
+                raise MemoryError()
 
         self.indexer = self.new_indexer(embedder=Boom())
         make_image(self.photos / "a.png", RED)
         self.poll(1)
         with self.assertLogs("nas.indexer", logging.WARNING):
-            self.poll(1)  # failure 1: file stays queued
-        self.assertEqual(self.indexer.status()["pending"], 1)
+            self.poll(30)
+        self.assertEqual((self.paths(), self.indexer.status()["pending"]), ([], 1))
+        self.assertNotIn("a.png", self.indexer._skipped)
+
+    def test_outage_then_recovery_indexes_everything(self):
+        class Flip(FakeEmbedder):
+            down = True
+
+            def embed_images(self, images):
+                if self.down:
+                    raise MemoryError()
+                return super().embed_images(images)
+
+        flip = Flip()
+        self.indexer = self.new_indexer(embedder=flip)
+        for i in range(6):
+            make_image(self.photos / f"{i}.png", (i * 40, 10, 10))
         with self.assertLogs("nas.indexer", logging.WARNING):
-            self.poll(2)  # failures 2 and 3: now tried alone, fails alone -> skipped
-        self.assertEqual((self.paths(), self.indexer.status()["pending"]), ([], 0))
-        with self.assertNoLogs("nas.indexer", logging.WARNING):
-            self.poll(2)
+            self.poll(6)
+        self.assertEqual((self.paths(), self.indexer.status()["pending"]), ([], 6))
+        flip.down = False
+        self.poll(15)
+        self.assertEqual(len(self.paths()), 6)
+        self.assertEqual(self.indexer.status(), {"indexed": 6, "pending": 0, "embedded_since_start": 6})
+        self.assertEqual(self.indexer._embed_failures, 0)
+        self.assertEqual(self.indexer._outage_level, 0)
+
+    def test_outage_keeps_already_indexed_paths(self):
+        class Flip(FakeEmbedder):
+            down = False
+
+            def embed_images(self, images):
+                if self.down:
+                    raise MemoryError()
+                return super().embed_images(images)
+
+        flip = Flip()
+        self.indexer = self.new_indexer(embedder=flip)
+        make_image(self.photos / "a.png", RED)
+        make_image(self.photos / "b.png", GREEN)
+        self.settle()
+        flip.down = True
+        make_image(self.photos / "a.png", BLUE, size=(40, 40))  # overwritten with valid new content
+        make_image(self.photos / "c.png", RED, size=(30, 30))
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(12)
+        self.assertEqual(self.paths(), ["a.png", "b.png"])
+        self.assertEqual(len(self.indexer.index), 2)
+        self.assertEqual(self.top("綠")[0], "b.png")
+        flip.down = False
+        self.poll(70)
+        self.assertEqual(self.paths(), ["a.png", "b.png", "c.png"])
+
+    def test_outage_backoff_interval_is_honored(self):
+        times = []
+        clock = self.clock
+
+        class Down(FakeEmbedder):
+            def embed_images(self, images):
+                if not times or times[-1] != clock.t:
+                    times.append(clock.t)
+                raise MemoryError()
+
+        self.indexer = self.new_indexer(embedder=Down())
+        make_image(self.photos / "a.png", RED)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(300)
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        self.assertEqual(gaps[:2], [1, 1])  # first two batch failures retry on the next round
+        self.assertEqual(gaps[2:7], [5, 10, 30, 60, 60])  # then 5, 10, 30, capped at 60
+
+    def test_failure_counter_resets_after_successful_batch_and_after_per_file_success(self):
+        class Flaky(FakeEmbedder):
+            fails = 2
+
+            def embed_images(self, images):
+                if self.fails > 0:
+                    self.fails -= 1
+                    raise RuntimeError("transient")
+                return super().embed_images(images)
+
+        flaky = Flaky()
+        self.indexer = self.new_indexer(embedder=flaky)
+        make_image(self.photos / "a.png", RED)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(4)
+        self.assertEqual(self.paths(), ["a.png"])
+        self.assertEqual(self.indexer._embed_failures, 0)  # batch success reset it
+
+        class Poison(FakeEmbedder):
+            def embed_images(self, images):
+                if any(img.getpixel((0, 0)) == BLUE for img in images):
+                    raise RuntimeError("bad image")
+                return super().embed_images(images)
+
+        self.indexer = self.new_indexer(embedder=Poison())
+        self.indexer._embed_failures = 0
+        make_image(self.photos / "b.png", GREEN)
+        make_image(self.photos / "z_poison.png", BLUE)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.poll(6)
+        self.assertIn("b.png", self.paths())
+        self.assertEqual(self.indexer._embed_failures, 0)  # per-file success reset it
+
+    def test_retry_after_batch_failure_does_not_spin(self):
+        class Boom(FakeEmbedder):
+            def embed_images(self, images):
+                raise RuntimeError("x")
+
+        self.indexer = self.new_indexer(embedder=Boom(), batch_size=1)
+        for i, c in enumerate((RED, GREEN, BLUE)):
+            make_image(self.photos / f"{i}.png", c)
+        waits = []
+        clock = self.clock
+
+        class Stop:
+            def is_set(self_):
+                return len(waits) >= 4
+
+            def wait(self_, timeout):
+                waits.append(timeout)
+                clock.t += 1.0
+
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.indexer.run_forever(Stop())
+        self.assertNotIn(0, waits)  # 3 files, batch of 1: backlog exists but failing retries must wait
+
+    def test_dropped_path_that_is_fixed_is_not_dropped_again(self):
+        make_image(self.photos / "a.png", RED)
+        self.settle()
+        (self.photos / "a.png").write_bytes(b"junk" * 10)
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.settle()
+        self.assertEqual(self.paths(), [])
+        make_image(self.photos / "a.png", GREEN, size=(40, 40))
+        self.settle()
+        self.assertEqual(self.paths(), ["a.png"])
+        self.poll(4)
+        self.assertEqual(self.paths(), ["a.png"])
+        self.assertEqual(len(self.indexer.index), 1)
 
     def test_transient_batch_failure_is_retried_and_everything_gets_indexed(self):
         class Flaky(FakeEmbedder):
@@ -575,6 +708,17 @@ class FolderTest(IndexerCase):
         with self.assertNoLogs("nas.indexer", logging.INFO):
             Indexer(self.settings, self.store, lambda: self.embedder)  # exists now: no message
         indexer.poll_once()
+
+    def test_first_poll_with_missing_folder_still_loads_memory_index(self):
+        make_image(self.photos / "a.png", RED)
+        make_image(self.photos / "b.png", GREEN)
+        self.settle()
+        self.indexer = self.new_indexer()
+        os.rename(self.photos, self.root / "away")
+        with self.assertLogs("nas.indexer", logging.WARNING):
+            self.indexer.poll_once()
+        self.assertEqual(self.indexer.status()["indexed"], 2)
+        self.assertEqual(self.top("紅")[0], "a.png")
 
     def test_folder_vanishing_keeps_index_and_warns_once(self):
         make_image(self.photos / "a.png", RED)

@@ -28,5 +28,16 @@ failed batch never tried one by one|nas/indexer.py|s/EMBED_BATCH_RETRIES = 3 /EM
 memory index not loaded on first poll|nas/indexer.py|s/if wrote or first:/if wrote:/
 quick_check result ignored|nas/store.py|s/if result != "ok":/if False:/
 vanished candidate stays queued|nas/indexer.py|s/            del self._cand\[rel\]/            pass/
+first poll with missing folder skips memory index|nas/indexer.py|s/if self._first_poll:  # still serve/if False:  # still serve/
+outage blames files and skips them|nas/indexer.py|s/        if not good:/        if False:/
+outage backoff not honored|nas/indexer.py|s/if self.clock() < self._embed_retry_at:/if False:/
+outage backoff does not grow|nas/indexer.py|s/self._outage_level += 1/pass/
+batch success keeps failure count|nas/indexer.py|s/self._embed_ok()  # batch ok/pass/
+per-file success keeps failure count|nas/indexer.py|s/self._embed_ok()  # per-file ok/pass/
+failed batch retry keeps backlog spin|nas/indexer.py|s/self._backlog = False  # outage or all bad.*/pass/
+drop list not reset each poll|nas/indexer.py|s/^        self._drop = \[\]$/        pass/
+orphan time refreshed on repeat delete|nas/store.py|s/ AND orphaned_at IS NULL / /
+pixel limit boundary off by one|nas/imaging.py|s/if width \* height > max_pixels:/if width * height >= max_pixels:/
+batch retry keeps backlog spin|nas/indexer.py|s/^                self._backlog = False$/                pass/
 #
 # ---- frontend (T2) ----

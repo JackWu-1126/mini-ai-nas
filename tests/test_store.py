@@ -188,6 +188,13 @@ class BlobAndPathTest(StoreTestCase):
         self.s.upsert_path("y.png", "b", KEY, 60.0)
         self.assertIsNone(self.s.get_blob("c")["orphaned_at"])
 
+    def test_repeated_orphan_marking_keeps_first_time(self):
+        self.s.insert_blob("a", vec(1, 0), "PNG", 1, 1)
+        self.s.upsert_path("x.png", "a", KEY, 1.0)
+        self.s.delete_path("x.png", 100.0)
+        self.s._mark_orphan_if_unreferenced("a", 200.0)
+        self.assertEqual(self.s.get_blob("a")["orphaned_at"], 100.0)
+
     def test_pointing_at_orphan_blob_revives_it(self):
         self.s.insert_blob("a", vec(1, 0), "PNG", 1, 1)
         self.s.upsert_path("x.png", "a", KEY, 1.0)

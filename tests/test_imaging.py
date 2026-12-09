@@ -69,6 +69,13 @@ class LoadImageTest(unittest.TestCase):
                 load_image(self.path("big.png"), 10_000)
         self.assertIn("像素", str(cm.exception))
 
+    def test_pixel_limit_boundary(self):
+        Image.new("RGB", (100, 100)).save(self.path("eq.png"))
+        Image.new("RGB", (101, 100)).save(self.path("over.png"))
+        self.assertEqual(load_image(self.path("eq.png"), 10_000).width, 100)  # exactly the limit: allowed
+        with self.assertRaises(ImageRejected):
+            load_image(self.path("over.png"), 10_000)  # one row over: rejected
+
     def test_far_over_limit_also_rejected(self):
         Image.new("RGB", (300, 300)).save(self.path("huge.png"))
         with self.assertRaises(ImageRejected):
