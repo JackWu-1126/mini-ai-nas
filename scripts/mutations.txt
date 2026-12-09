@@ -3,6 +3,42 @@
 # 例如：off by one|src/math.py|s/a + b/a + b + 1/
 # ---- backend (T1a, T1b) ----
 version not semver|nas/__init__.py|s/"0.0.1"/"dev"/
+rename always recomputes vector|nas/indexer.py|s/if self.store.has_blob(cand.sha):/if False:/
+model change keeps paths|nas/store.py|s/conn.execute("DELETE FROM paths")/pass/
+model change check removed|nas/store.py|s/if old != model_id:/if False:/
+blob insert not idempotent|nas/store.py|s/INSERT OR IGNORE INTO blobs/INSERT INTO blobs/
+content change keeps old blob unmarked|nas/store.py|s/if old_sha is not None and old_sha != sha256:/if False:/
+index rebuilt only after queue empties|nas/indexer.py|s/if wrote or first:/if (wrote and not self._cand) or first:/
+symlinks not skipped|nas/indexer.py|s/if entry.is_symlink():/if False:/
+hidden files not skipped|nas/indexer.py|s/if is_hidden(name):/if False:/
+no stability wait|nas/indexer.py|s/STABLE_SECONDS = 1.0/STABLE_SECONDS = 0.0/
+no orphan grace period|nas/store.py|s/ORPHAN_GRACE_SECONDS = 120/ORPHAN_GRACE_SECONDS = 0/
+file size limit ignored|nas/indexer.py|s/if key\[0\] > self.settings.max_file_bytes:/if False:/
+pixel limit ignored|nas/imaging.py|s/if width \* height > max_pixels:/if False:/
+run_forever always sleeps|nas/indexer.py|s/stop_event.wait(0 if self._backlog else self.settings.poll_seconds)/stop_event.wait(self.settings.poll_seconds)/
+foreign keys off|nas/store.py|s/PRAGMA foreign_keys = ON/PRAGMA foreign_keys = OFF/
+corrupt db wal and shm left behind|nas/store.py|s/^    for ext in ("", "-wal", "-shm"):/    for ext in ("",):/
+photo folder not created|nas/indexer.py|s/root.mkdir(parents=True, exist_ok=True)/pass/
+pooler_output ignored|nas/embedder.py|s/getattr(out, "pooler_output", out)/out/
+auto device ignores cuda check|nas/embedder.py|s/return "cuda" if cuda_available else "cpu"/return "cuda"/
+model lock removed|nas/embedder.py|s/with self._lock:/if True:/
+bad overwrite keeps indexed row|nas/indexer.py|s/if drop and rel in self._known:/if False:/
+whole batch failure skips files at once|nas/indexer.py|s/if self._embed_failures < EMBED_BATCH_RETRIES:/if False:/
+failed batch never tried one by one|nas/indexer.py|s/EMBED_BATCH_RETRIES = 3 /EMBED_BATCH_RETRIES = 99 /
+memory index not loaded on first poll|nas/indexer.py|s/if wrote or first:/if wrote:/
+quick_check result ignored|nas/store.py|s/if result != "ok":/if False:/
+vanished candidate stays queued|nas/indexer.py|s/            del self._cand\[rel\]/            pass/
+first poll with missing folder skips memory index|nas/indexer.py|s/if self._first_poll:  # still serve/if False:  # still serve/
+outage blames files and skips them|nas/indexer.py|s/        if not good:/        if False:/
+outage backoff not honored|nas/indexer.py|s/if self.clock() < self._embed_retry_at:/if False:/
+outage backoff does not grow|nas/indexer.py|s/self._outage_level += 1/pass/
+batch success keeps failure count|nas/indexer.py|s/self._embed_ok()  # batch ok/pass/
+per-file success keeps failure count|nas/indexer.py|s/self._embed_ok()  # per-file ok/pass/
+failed batch retry keeps backlog spin|nas/indexer.py|s/self._backlog = False  # outage or all bad.*/pass/
+pixel limit boundary off by one|nas/imaging.py|s/if width \* height > max_pixels:/if width * height >= max_pixels:/
+drop list not reset each poll|nas/indexer.py|s/^        self._drop = \[\]/        pass/
+orphan time refreshed on repeat delete|nas/store.py|s/ AND orphaned_at IS NULL / /
+batch retry keeps backlog spin|nas/indexer.py|s/^                self._backlog = False\r*$/                pass/
 #
 # ---- frontend (T2) ----
 bar width not divided by max|web/src/App.tsx|s|(score / max) \* 100|score * 100|
