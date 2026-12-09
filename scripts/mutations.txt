@@ -39,6 +39,12 @@ pixel limit boundary off by one|nas/imaging.py|s/if width \* height > max_pixels
 drop list not reset each poll|nas/indexer.py|s/^        self._drop = \[\]/        pass/
 orphan time refreshed on repeat delete|nas/store.py|s/ AND orphaned_at IS NULL / /
 batch retry keeps backlog spin|nas/indexer.py|s/^                self._backlog = False\r*$/                pass/
+model revision changed|nas/tools/fetch_model.py|s/REVISION = "36e679e6/REVISION = "00000000/
+hf_home not project-specific|nas/tools/fetch_model.py|s|os.path.join(data_dir(), "hf")|os.path.expanduser("~/.cache/huggingface")|
+sample license filter wrong|scripts/fetch_sample_photos.py|s|licenses/by/2.0/"|licenses/by-sa/2.0/"|
+sample core minimum lowered|scripts/fetch_sample_photos.py|s/MIN_PER_CORE = 12/MIN_PER_CORE = 11/
+sample download timeout changed|scripts/fetch_sample_photos.py|s/TIMEOUT = 30/TIMEOUT = 10/
+sample inside() without realpath|scripts/fetch_sample_photos.py|s/os.path.realpath(child), os.path.realpath(parent)/os.path.abspath(child), os.path.abspath(parent)/
 #
 # ---- frontend (T2) ----
 bar width not divided by max|web/src/App.tsx|s|(score / max) \* 100|score * 100|
