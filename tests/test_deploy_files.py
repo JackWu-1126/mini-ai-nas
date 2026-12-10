@@ -405,8 +405,12 @@ class ReadmeTest(unittest.TestCase):
                    if "check-verify.sh" in l and "wsl.exe" in l)
         self.assertIn(cmd, README)
 
-    def test_placeholders_marked(self):
-        self.assertIn("T6 實測後填入", README)
+    def test_measured_numbers_filled_in(self):
+        self.assertNotIn("實測後填入", README)
+        section = README.split("## 實測數字")[1].split("\n## ")[0]
+        for row in ("從零建索引 300 張（GPU）", "從零建索引 300 張（CPU", "搜尋延遲"):
+            line = next(l for l in section.splitlines() if l.startswith("| " + row))
+            self.assertRegex(line.split("|")[2], r"\d")
 
 
 if __name__ == "__main__":
