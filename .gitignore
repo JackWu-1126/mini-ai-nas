@@ -5,3 +5,9 @@ __pycache__/
 *.pyc
 web/node_modules/
 web/dist/
+
+# AI 團隊檔案只留本機
+/.claude/agents/
+/.claude/skills/
+/.claude/template-version
+/.claude/upgrade-candidates.md
